@@ -8,6 +8,7 @@ import Foundation
 
 enum AppEnvironment {
     private static let defaultRelayURLInfoPlistKey = "PHODEX_DEFAULT_RELAY_URL"
+    private static let localFullAccessInfoPlistKey = "REMODEX_LOCAL_FULL_ACCESS"
     private static let revenueCatPublicAPIKeyInfoPlistKey = "REVENUECAT_PUBLIC_API_KEY"
     private static let revenueCatEntitlementNameInfoPlistKey = "REVENUECAT_ENTITLEMENT_NAME"
     private static let revenueCatDefaultOfferingIDInfoPlistKey = "REVENUECAT_DEFAULT_OFFERING_ID"
@@ -22,6 +23,11 @@ enum AppEnvironment {
             return infoURL
         }
         return defaultRelayURLString
+    }
+
+    // Public source builds default to local full access instead of depending on App Store entitlements.
+    static var localFullAccessEnabled: Bool {
+        resolvedBool(forInfoPlistKey: localFullAccessInfoPlistKey, defaultValue: true)
     }
 
     // Reads the public RevenueCat key shipped with the client build.
@@ -79,6 +85,21 @@ enum AppEnvironment {
 }
 
 private extension AppEnvironment {
+    static func resolvedBool(forInfoPlistKey key: String, defaultValue: Bool) -> Bool {
+        guard let rawValue = resolvedString(forInfoPlistKey: key) else {
+            return defaultValue
+        }
+
+        switch rawValue.lowercased() {
+        case "1", "true", "yes", "y", "on":
+            return true
+        case "0", "false", "no", "n", "off":
+            return false
+        default:
+            return defaultValue
+        }
+    }
+
     static func resolvedString(forInfoPlistKey key: String) -> String? {
         guard let rawValue = Bundle.main.object(forInfoDictionaryKey: key) as? String else {
             return nil

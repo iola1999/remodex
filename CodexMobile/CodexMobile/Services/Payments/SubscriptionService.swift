@@ -73,6 +73,7 @@ final class SubscriptionService {
     private static let freeSendLimit = 5
 
     private let defaults: UserDefaults
+    private let localFullAccessEnabled: Bool
     // Keep the task handle nonisolated so `deinit` can cancel it under Swift 6 isolation rules.
     nonisolated(unsafe) private var customerInfoUpdatesTask: Task<Void, Never>?
     private var isBootstrapping = false
@@ -92,8 +93,9 @@ final class SubscriptionService {
     private(set) var isRestoring = false
     private(set) var lastErrorMessage: String?
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, localFullAccessOverride: Bool? = nil) {
         self.defaults = defaults
+        self.localFullAccessEnabled = localFullAccessOverride ?? AppEnvironment.localFullAccessEnabled
         restoreCachedStateIfAvailable()
         startCustomerInfoObserverIfConfigured()
     }
@@ -116,7 +118,7 @@ final class SubscriptionService {
 
     // Counts a valid send attempt for free users even if the turn later fails.
     func consumeFreeSendAttemptIfNeeded() {
-        guard !hasProAccess, freeSendCount < Self.freeSendLimit else {
+        guard !localFullAccessEnabled, !hasProAccess, freeSendCount < Self.freeSendLimit else {
             return
         }
 
@@ -132,6 +134,12 @@ final class SubscriptionService {
 
         isBootstrapping = true
         defer { isBootstrapping = false }
+
+        guard !localFullAccessEnabled else {
+            applyLocalFullAccess()
+            return
+        }
+
         startCustomerInfoObserverIfConfigured()
         let hadOptimisticAccess = hasCachedOptimisticAccess
         if !hadOptimisticAccess {
@@ -163,6 +171,11 @@ final class SubscriptionService {
             return
         }
 
+        guard !localFullAccessEnabled else {
+            applyLocalFullAccess()
+            return
+        }
+
         startCustomerInfoObserverIfConfigured()
         guard Purchases.isConfigured else {
             return
@@ -179,6 +192,11 @@ final class SubscriptionService {
 
     // Reads the current RevenueCat offerings and normalizes the package list for SwiftUI.
     func loadOfferings() async {
+        guard !localFullAccessEnabled else {
+            applyLocalFullAccess()
+            return
+        }
+
         startCustomerInfoObserverIfConfigured()
         isLoading = true
         lastErrorMessage = nil
@@ -191,6 +209,11 @@ final class SubscriptionService {
     // Starts a purchase flow for the selected package and refreshes entitlements on success.
     func purchase(_ option: SubscriptionPackageOption) async {
         guard !isPurchasing else {
+            return
+        }
+
+        guard !localFullAccessEnabled else {
+            applyLocalFullAccess()
             return
         }
 
@@ -229,6 +252,11 @@ final class SubscriptionService {
             return
         }
 
+        guard !localFullAccessEnabled else {
+            applyLocalFullAccess()
+            return
+        }
+
         startCustomerInfoObserverIfConfigured()
         guard Purchases.isConfigured else {
             lastErrorMessage = "Subscriptions are unavailable right now."
@@ -252,6 +280,11 @@ final class SubscriptionService {
 
     // Syncs StoreKit purchases that may have happened in Apple's code redemption sheet.
     func syncPurchasesAfterOfferCodeRedemption() async {
+        guard !localFullAccessEnabled else {
+            applyLocalFullAccess()
+            return
+        }
+
         startCustomerInfoObserverIfConfigured()
         guard Purchases.isConfigured else {
             lastErrorMessage = "Subscriptions are unavailable right now."
@@ -271,7 +304,7 @@ final class SubscriptionService {
 
 private extension SubscriptionService {
     func startCustomerInfoObserverIfConfigured() {
-        guard customerInfoUpdatesTask == nil, Purchases.isConfigured else {
+        guard !localFullAccessEnabled, customerInfoUpdatesTask == nil, Purchases.isConfigured else {
             return
         }
 
@@ -332,6 +365,11 @@ private extension SubscriptionService {
     // Rehydrates the last known subscription snapshot so launch and foreground recovery are local-first.
     func restoreCachedStateIfAvailable() {
         freeSendCount = defaults.integer(forKey: Self.freeSendCountDefaultsKey)
+        guard !localFullAccessEnabled else {
+            applyLocalFullAccess()
+            return
+        }
+
         guard let data = defaults.data(forKey: Self.cachedStateDefaultsKey),
               let cachedState = try? JSONDecoder().decode(CachedSubscriptionState.self, from: data) else {
             return
@@ -343,6 +381,20 @@ private extension SubscriptionService {
         willRenew = cachedState.willRenew
         managementURL = cachedState.managementURLString.flatMap(URL.init(string:))
         bootstrapState = cachedState.hasProAccess ? .ready : .idle
+    }
+
+    func applyLocalFullAccess() {
+        hasProAccess = true
+        hasCachedOptimisticAccess = true
+        freeSendCount = 0
+        defaults.set(freeSendCount, forKey: Self.freeSendCountDefaultsKey)
+        bootstrapState = .ready
+        isLoading = false
+        isPurchasing = false
+        isRestoring = false
+        lastErrorMessage = nil
+        currentOffering = nil
+        packageOptions = []
     }
 
     func persistCachedState() {
